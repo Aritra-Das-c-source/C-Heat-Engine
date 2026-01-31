@@ -1,0 +1,2 @@
+fdm:
+	gcc fdm.c -o fdm.exe -I "C:\Users\aritr\Downloads\SDL3-devel-3.4.0-mingw\SDL3-3.4.0\x86_64-w64-mingw32\include" -L "C:\Users\aritr\Downloads\SDL3-devel-3.4.0-mingw\SDL3-3.4.0\x86_64-w64-mingw32\lib" -lSDL3
