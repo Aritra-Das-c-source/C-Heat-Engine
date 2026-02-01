@@ -3,13 +3,33 @@
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <float.h>
+
+typedef enum {
+    BC_DIRICHLET,
+    BC_NEWMANN,
+    BC_CONVECTION,
+} BCType;
+
+typedef struct {
+    BCType type;
+    float Twall;
+    float q;
+    float h;
+    float Tinf;
+} Boundary;
 
 static SDL_Window *window = NULL;
 static SDL_Renderer *renderer = NULL;
 int m = 150, n = 150, cell = 4;
+float k = 1.0f, dx = 1.0f;
 float r = 0.15;
 float *T = NULL;
 float *next = NULL;
+Boundary top = {BC_DIRICHLET, 1, 0, 0, 0};
+Boundary bottom = {BC_NEWMANN, 0, 0, 0, 0};
+Boundary left = {BC_CONVECTION, 0, 0, 0.5, 0.3};
+Boundary right = {BC_CONVECTION, 0, 0, 0.5, 0.3};
 
 #define IDX(i,j) ((i)*n + (j))
 
@@ -18,11 +38,6 @@ void init(float *T, int m, int n)
     for (int i = 0; i < m; i++) {
         for (int j = 0; j < n; j++) {T[IDX(i,j)] = 0;}
     }
-    //for (int i = 0; i < m; i++) {T[IDX(i,0)] = 1;}
-    //for (int i = 0; i < m; i++) {T[IDX(i,n-1)] = 1;}
-    //for (int j = 0; j < n; j++) {T[IDX(0,j)] = 1;}
-    //for (int j = 0; j < n; j++) {T[IDX(m-1,j)] = 1;}
-    T[IDX(m/2,n/2)] = 1;
 }
 
 void step(float r, float *T, float *next, int m, int n)
@@ -30,6 +45,67 @@ void step(float r, float *T, float *next, int m, int n)
     for (int i = 1; i < m - 1; i++) {
         for (int j = 1; j < n - 1; j++) {
             next[IDX(i,j)] = T[IDX(i,j)] + r * (T[IDX(i+1,j)] + T[IDX(i-1,j)] + T[IDX(i,j+1)] + T[IDX(i,j-1)] - 4 * T[IDX(i,j)]);
+        }
+    }
+}
+
+void apply_bc(float *T, int m, int n)
+{
+    for (int i = 0; i < m; i++) {
+
+        switch (top.type) {
+        case BC_DIRICHLET:
+            T[IDX(i,n-1)] = top.Twall;
+            break;
+        case BC_NEWMANN:
+            T[IDX(i,n-1)] = T[IDX(i,n-2)] + top.q * (dx/k);
+            break;
+        case BC_CONVECTION:
+            T[IDX(i,n-1)] = (k * T[IDX(i,n-2)] + top.h * top.Tinf *dx)/(k + top.h * dx);
+            break;
+        default : break;
+        }
+
+        switch (bottom.type) {
+        case BC_DIRICHLET:
+            T[IDX(i,0)] = bottom.Twall;
+            break;
+        case BC_NEWMANN:
+            T[IDX(i,0)] = T[IDX(i,1)] + bottom.q * (dx/k);
+            break;
+        case BC_CONVECTION:
+            T[IDX(i,0)] = (k * T[IDX(i,1)] + bottom.h * bottom.Tinf *dx)/(k + bottom.h * dx);
+            break;
+        default : break;
+        }
+    }
+
+    for (int j = 0; j < n; j++) {
+
+        switch (left.type) {
+        case BC_DIRICHLET:
+            T[IDX(0,j)] = left.Twall;
+            break;
+        case BC_NEWMANN:
+            T[IDX(0,j)] = T[IDX(1,j)] + left.q * (dx/k);
+            break;
+        case BC_CONVECTION:
+            T[IDX(0,j)] = (k * T[IDX(1,j)] + left.h * left.Tinf *dx)/(k + left.h * dx);
+            break;
+        default : break;
+        }
+
+        switch (right.type) {
+        case BC_DIRICHLET:
+            T[IDX(m-1,j)] = right.Twall;
+            break;
+        case BC_NEWMANN:
+            T[IDX(m-1,j)] = T[IDX(m-2,j)] + right.q * (dx/k);
+            break;
+        case BC_CONVECTION:
+            T[IDX(m-1,j)] = (k * T[IDX(m-2,j)] + right.h * right.Tinf * dx)/(k + right.h * dx);
+            break;
+        default : break;
         }
     }
 }
@@ -47,10 +123,22 @@ void print_mesh(float *T, int m, int n)
 
 void render_mesh(SDL_Renderer *renderer, float *T, int m, int n)
 {
+    float Tmin = FLT_MAX, Tmax = -FLT_MAX;
     for (int i = 0; i < m; i++) {
         for (int j = 0; j < n; j++) {
-            int red = 255 * T[IDX(i,j)];
-            int blue =  255 * (1 - T[IDX(i,j)]);
+            Tmin = (Tmin < T[IDX(i,j)]) ? Tmin : T[IDX(i,j)];
+            Tmax = (Tmax > T[IDX(i,j)]) ? Tmax : T[IDX(i,j)];
+        }
+    }
+    if (Tmin == Tmax) {
+        SDL_SetRenderDrawColor(renderer, 0, 0, 255, SDL_ALPHA_OPAQUE);
+        return;
+    }
+    for (int i = 0; i < m; i++) {
+        for (int j = 0; j < n; j++) {
+            float t = (T[IDX(i,j)] - Tmin)/(Tmax - Tmin);
+            int red = 255 * t;
+            int blue =  255 * (1 - t);
             SDL_SetRenderDrawColor(renderer, red, 0, blue, SDL_ALPHA_OPAQUE);
             SDL_FRect rect = { i*cell, (n - j - 1)*cell, cell, cell };
             SDL_RenderFillRect(renderer, &rect);
@@ -101,6 +189,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
     float *temp = T;
     T = next;
     next = temp;
+    apply_bc(T, m, n);
     render_mesh(renderer, T, m, n);
     SDL_RenderPresent(renderer);
     return SDL_APP_CONTINUE;
