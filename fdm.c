@@ -21,15 +21,16 @@ typedef struct {
 
 static SDL_Window *window = NULL;
 static SDL_Renderer *renderer = NULL;
+bool paused = true;
 int m = 150, n = 150, cell = 4;
 float k = 1.0f, dx = 1.0f;
-float r = 0.15;
+float r = 0.05;
 float *T = NULL;
 float *next = NULL;
-Boundary top = {BC_DIRICHLET, 1, 0, 0, 0};
-Boundary bottom = {BC_NEWMANN, 0, 0, 0, 0};
-Boundary left = {BC_CONVECTION, 0, 0, 0.5, 0.3};
-Boundary right = {BC_CONVECTION, 0, 0, 0.5, 0.3};
+Boundary top = {BC_CONVECTION, 0, 0, 0.01, 0.2};
+Boundary bottom = {BC_CONVECTION, 0, 0, 0.01, 0.2};
+Boundary left = {BC_CONVECTION, 0, 0, 0.01, 0.2};
+Boundary right = {BC_CONVECTION, 0, 0, 0.01, 0.2};
 
 #define IDX(i,j) ((i)*n + (j))
 
@@ -123,20 +124,9 @@ void print_mesh(float *T, int m, int n)
 
 void render_mesh(SDL_Renderer *renderer, float *T, int m, int n)
 {
-    float Tmin = FLT_MAX, Tmax = -FLT_MAX;
     for (int i = 0; i < m; i++) {
         for (int j = 0; j < n; j++) {
-            Tmin = (Tmin < T[IDX(i,j)]) ? Tmin : T[IDX(i,j)];
-            Tmax = (Tmax > T[IDX(i,j)]) ? Tmax : T[IDX(i,j)];
-        }
-    }
-    if (Tmin == Tmax) {
-        SDL_SetRenderDrawColor(renderer, 0, 0, 255, SDL_ALPHA_OPAQUE);
-        return;
-    }
-    for (int i = 0; i < m; i++) {
-        for (int j = 0; j < n; j++) {
-            float t = (T[IDX(i,j)] - Tmin)/(Tmax - Tmin);
+            float t = T[IDX(i,j)];
             int red = 255 * t;
             int blue =  255 * (1 - t);
             SDL_SetRenderDrawColor(renderer, red, 0, blue, SDL_ALPHA_OPAQUE);
@@ -145,6 +135,24 @@ void render_mesh(SDL_Renderer *renderer, float *T, int m, int n)
         }
     }
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
+}
+
+void inject_heat(float *T, int mx, int my)
+{
+    int cj = my / cell;
+    int ci = mx / cell;
+
+    int radius = 3;
+
+    for (int di = -radius; di <= radius; di++) {
+        for (int dj = -radius; dj <= radius; dj++) {
+            int i = ci + di;
+            int j = cj + dj;
+
+            if (i>=0 && i<m && j>=0 && j<n)
+                T[IDX(i,n-j-1)] = 1.0f;
+        }
+    }
 }
 
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
@@ -179,17 +187,28 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
     if (event->type == SDL_EVENT_QUIT) {
         return SDL_APP_SUCCESS;
     }
+    if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && paused) {
+        SDL_ConvertEventToRenderCoordinates(renderer, event);
+        inject_heat(T, event->button.x, event->button.y);
+    }
+    if (event->type == SDL_EVENT_MOUSE_MOTION && (event->motion.state & SDL_BUTTON_LMASK) && paused) {
+        SDL_ConvertEventToRenderCoordinates(renderer, event);
+        inject_heat(T, event->motion.x, event->motion.y);
+    }
+    if (event->type == SDL_EVENT_KEY_DOWN && (event->key.scancode == SDL_SCANCODE_SPACE)) {paused = !paused;}
     return SDL_APP_CONTINUE;
 }
 
 SDL_AppResult SDL_AppIterate(void *appstate)
 {
     SDL_RenderClear(renderer);
-    step(r, T, next, m, n);
-    float *temp = T;
-    T = next;
-    next = temp;
-    apply_bc(T, m, n);
+    if (!paused) {
+        step(r, T, next, m, n);
+        float *temp = T;
+        T = next;
+        next = temp;
+        apply_bc(T, m, n);
+    }
     render_mesh(renderer, T, m, n);
     SDL_RenderPresent(renderer);
     return SDL_APP_CONTINUE;
