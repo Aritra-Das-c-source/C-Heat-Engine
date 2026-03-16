@@ -5,6 +5,8 @@
 #include <SDL3/SDL_main.h>
 #include <float.h>
 
+#define IDX(i,j) ((i)*n + (j))
+
 typedef enum {
     BC_DIRICHLET,
     BC_NEWMANN,
@@ -25,22 +27,31 @@ typedef enum {
     SOLVER_SOR
 } SolverType;
 
-SolverType solver = SOLVER_SOR;
-float omega = 1.7f;
+typedef struct {
 
-static SDL_Window *window = NULL;
-static SDL_Renderer *renderer = NULL;
-bool paused = true;
-int m = 150, n = 150, cell = 4;
-float k = 1.0f, dx = 1.0f;
-float *T = NULL;
-float *next = NULL;
-Boundary top = {BC_DIRICHLET, 1, 0, 0, 0};
-Boundary bottom = {BC_DIRICHLET, 0, 0, 0, 0};
-Boundary left = {BC_DIRICHLET, 0, 0, 0, 0};
-Boundary right = {BC_DIRICHLET, 0, 0, 0, 0};
+    SDL_Window *window;
+    SDL_Renderer *renderer;
 
-#define IDX(i,j) ((i)*n + (j))
+    int m, n;
+    int cell;
+
+    float dx;
+    float k;
+
+    float *T;
+    float *next;
+
+    SolverType solver;
+    float omega;
+
+    Boundary top;
+    Boundary bottom;
+    Boundary left;
+    Boundary right;
+
+    bool paused;
+
+} AppState;
 
 void init(float *T, int m, int n)
 {
@@ -49,7 +60,8 @@ void init(float *T, int m, int n)
     }
 }
 
-void step_solver(float *T, float *next, int m, int n)
+void step_solver(float *T, float *next, int m, int n,
+                 SolverType solver, float omega)
 {
     for (int i = 1; i < m - 1; i++) {
         for (int j = 1; j < n - 1; j++) {
@@ -76,7 +88,10 @@ void step_solver(float *T, float *next, int m, int n)
     }
 }
 
-void apply_bc(float *T, int m, int n)
+void apply_bc(float *T, int m, int n,
+              Boundary top, Boundary bottom,
+              Boundary left, Boundary right,
+              float dx, float k)
 {
     for (int i = 0; i < m; i++) {
 
@@ -148,7 +163,7 @@ void print_mesh(float *T, int m, int n)
     }
 }
 
-void render_mesh(SDL_Renderer *renderer, float *T, int m, int n)
+void render_mesh(SDL_Renderer *renderer, float *T, int m, int n, int cell)
 {
     for (int i = 0; i < m; i++) {
         for (int j = 0; j < n; j++) {
@@ -163,7 +178,7 @@ void render_mesh(SDL_Renderer *renderer, float *T, int m, int n)
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
 }
 
-void inject_heat(float *T, int mx, int my)
+void inject_heat(float *T, int mx, int my, int m, int n, int cell)
 {
     int cj = my / cell;
     int ci = mx / cell;
@@ -183,65 +198,115 @@ void inject_heat(float *T, int mx, int my)
 
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 {
-    SDL_SetAppMetadata("Example Renderer Clear", "1.0", "com.example.renderer-clear");
+    AppState *app = malloc(sizeof(AppState));
+    *appstate = app;
 
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
-        SDL_Log("Couldn't initialize SDL: %s", SDL_GetError());
+    app->m = 150;
+    app->n = 150;
+    app->cell = 4;
+
+    app->dx = 1.0f;
+    app->k = 1.0f;
+
+    app->solver = SOLVER_JACOBI;
+    app->omega = 1.7f;
+
+    app->paused = true;
+
+    app->top = (Boundary){BC_DIRICHLET,1,0,0,0};
+    app->bottom = (Boundary){BC_DIRICHLET,0,0,0,0};
+    app->left = (Boundary){BC_DIRICHLET,0,0,0,0};
+    app->right = (Boundary){BC_DIRICHLET,0,0,0,0};
+
+    if (!SDL_Init(SDL_INIT_VIDEO))
         return SDL_APP_FAILURE;
-    }
 
-    if (!SDL_CreateWindowAndRenderer("examples/renderer/clear", cell * m, cell * n, SDL_WINDOW_RESIZABLE, &window, &renderer)) {
-        SDL_Log("Couldn't create window/renderer: %s", SDL_GetError());
+    if (!SDL_CreateWindowAndRenderer(
+        "Heat Solver",
+        app->cell * app->m,
+        app->cell * app->n,
+        SDL_WINDOW_RESIZABLE,
+        &app->window,
+        &app->renderer))
         return SDL_APP_FAILURE;
-    }
-    SDL_SetRenderLogicalPresentation(renderer, cell * m, cell * n, SDL_LOGICAL_PRESENTATION_LETTERBOX);
 
-    T = malloc(m * n * sizeof(float));
-    next = malloc(m * n * sizeof(float));
-    init(T, m, n);
-    init(next, m, n);
-    apply_bc(T, m, n);
+    SDL_SetRenderLogicalPresentation(
+        app->renderer,
+        app->cell * app->m,
+        app->cell * app->n,
+        SDL_LOGICAL_PRESENTATION_LETTERBOX);
 
+    app->T = malloc(app->m * app->n * sizeof(float));
+    app->next = malloc(app->m * app->n * sizeof(float));
+
+    init(app->T, app->m, app->n);
+    init(app->next, app->m, app->n);
+
+    apply_bc(app->T, app->m, app->n,
+             app->top, app->bottom,
+             app->left, app->right,
+             app->dx, app->k);
     return SDL_APP_CONTINUE;
 }
 
 SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
 {
+    AppState *app = appstate;
     if (event->type == SDL_EVENT_QUIT) {
         return SDL_APP_SUCCESS;
     }
-    if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && paused) {
-        SDL_ConvertEventToRenderCoordinates(renderer, event);
-        inject_heat(T, event->button.x, event->button.y);
+    if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && app->paused) {
+        SDL_ConvertEventToRenderCoordinates(app->renderer, event);
+        inject_heat(app->T, event->button.x, event->button.y, app->m, app->n, app->cell);
     }
-    if (event->type == SDL_EVENT_MOUSE_MOTION && (event->motion.state & SDL_BUTTON_LMASK) && paused) {
-        SDL_ConvertEventToRenderCoordinates(renderer, event);
-        inject_heat(T, event->motion.x, event->motion.y);
+    if (event->type == SDL_EVENT_MOUSE_MOTION && (event->motion.state & SDL_BUTTON_LMASK) && app->paused) {
+        SDL_ConvertEventToRenderCoordinates(app->renderer, event);
+        inject_heat(app->T, event->motion.x, event->motion.y, app->m, app->n, app->cell);
     }
-    if (event->type == SDL_EVENT_KEY_DOWN && (event->key.scancode == SDL_SCANCODE_SPACE)) {paused = !paused;}
+    if (event->type == SDL_EVENT_KEY_DOWN && (event->key.scancode == SDL_SCANCODE_SPACE)) {app->paused = !app->paused;}
     return SDL_APP_CONTINUE;
 }
 
 SDL_AppResult SDL_AppIterate(void *appstate)
 {
-    SDL_RenderClear(renderer);
-    if (!paused) {
-        step_solver(T, next, m, n);
+    AppState *app = appstate;
 
-        if (solver == SOLVER_JACOBI) {
-            float *temp = T;
-            T = next;
-            next = temp;
+    SDL_RenderClear(app->renderer);
+
+    if (!app->paused) {
+
+        step_solver(app->T, app->next,
+                    app->m, app->n,
+                    app->solver, app->omega);
+
+        if (app->solver == SOLVER_JACOBI) {
+            float *tmp = app->T;
+            app->T = app->next;
+            app->next = tmp;
         }
 
-        apply_bc(T, m, n);
+        apply_bc(app->T,
+                 app->m, app->n,
+                 app->top, app->bottom,
+                 app->left, app->right,
+                 app->dx, app->k);
     }
-    render_mesh(renderer, T, m, n);
-    SDL_RenderPresent(renderer);
+
+    render_mesh(app->renderer,
+                app->T,
+                app->m,
+                app->n,
+                app->cell);
+
+    SDL_RenderPresent(app->renderer);
     return SDL_APP_CONTINUE;
 }
 
 void SDL_AppQuit(void *appstate, SDL_AppResult result)
 {
+    AppState *app = appstate;
 
+    free(app->T);
+    free(app->next);
+    free(app);
 }
