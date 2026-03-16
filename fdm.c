@@ -19,18 +19,26 @@ typedef struct {
     float Tinf;
 } Boundary;
 
+typedef enum {
+    SOLVER_JACOBI,
+    SOLVER_GAUSS_SEIDEL,
+    SOLVER_SOR
+} SolverType;
+
+SolverType solver = SOLVER_SOR;
+float omega = 1.7f;
+
 static SDL_Window *window = NULL;
 static SDL_Renderer *renderer = NULL;
 bool paused = true;
 int m = 150, n = 150, cell = 4;
 float k = 1.0f, dx = 1.0f;
-float r = 0.05;
 float *T = NULL;
 float *next = NULL;
-Boundary top = {BC_CONVECTION, 0, 0, 0.01, 0.2};
-Boundary bottom = {BC_CONVECTION, 0, 0, 0.01, 0.2};
-Boundary left = {BC_CONVECTION, 0, 0, 0.01, 0.2};
-Boundary right = {BC_CONVECTION, 0, 0, 0.01, 0.2};
+Boundary top = {BC_DIRICHLET, 1, 0, 0, 0};
+Boundary bottom = {BC_DIRICHLET, 0, 0, 0, 0};
+Boundary left = {BC_DIRICHLET, 0, 0, 0, 0};
+Boundary right = {BC_DIRICHLET, 0, 0, 0, 0};
 
 #define IDX(i,j) ((i)*n + (j))
 
@@ -41,11 +49,29 @@ void init(float *T, int m, int n)
     }
 }
 
-void step(float r, float *T, float *next, int m, int n)
+void step_solver(float *T, float *next, int m, int n)
 {
     for (int i = 1; i < m - 1; i++) {
         for (int j = 1; j < n - 1; j++) {
-            next[IDX(i,j)] = T[IDX(i,j)] + r * (T[IDX(i+1,j)] + T[IDX(i-1,j)] + T[IDX(i,j+1)] + T[IDX(i,j-1)] - 4 * T[IDX(i,j)]);
+
+            float avg =
+                (T[IDX(i+1,j)] +
+                 T[IDX(i-1,j)] +
+                 T[IDX(i,j+1)] +
+                 T[IDX(i,j-1)]) * 0.25f;
+
+            if (solver == SOLVER_JACOBI) {
+                next[IDX(i,j)] = avg;
+            }
+
+            else if (solver == SOLVER_GAUSS_SEIDEL) {
+                T[IDX(i,j)] = avg;
+            }
+
+            else if (solver == SOLVER_SOR) {
+                float old = T[IDX(i,j)];
+                T[IDX(i,j)] = (1.0f - omega) * old + omega * avg;
+            }
         }
     }
 }
@@ -170,14 +196,11 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     }
     SDL_SetRenderLogicalPresentation(renderer, cell * m, cell * n, SDL_LOGICAL_PRESENTATION_LETTERBOX);
 
-    if (r > 0.25) {
-        printf("Unstable r!");
-        exit(1);
-    }
     T = malloc(m * n * sizeof(float));
     next = malloc(m * n * sizeof(float));
     init(T, m, n);
     init(next, m, n);
+    apply_bc(T, m, n);
 
     return SDL_APP_CONTINUE;
 }
@@ -203,10 +226,14 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 {
     SDL_RenderClear(renderer);
     if (!paused) {
-        step(r, T, next, m, n);
-        float *temp = T;
-        T = next;
-        next = temp;
+        step_solver(T, next, m, n);
+
+        if (solver == SOLVER_JACOBI) {
+            float *temp = T;
+            T = next;
+            next = temp;
+        }
+
         apply_bc(T, m, n);
     }
     render_mesh(renderer, T, m, n);
