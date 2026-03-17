@@ -27,10 +27,16 @@ typedef enum {
     SOLVER_SOR
 } SolverType;
 
+enum {
+    MENU_SOLVER,
+    SIMULATION
+};
+
 typedef struct {
 
     SDL_Window *window;
     SDL_Renderer *renderer;
+    int state;
 
     int m, n;
     int cell;
@@ -163,6 +169,42 @@ void print_mesh(float *T, int m, int n)
     }
 }
 
+void draw_button(SDL_Renderer *renderer,
+                 int y_min, int y_max,
+                 float mouse_y,
+                 const char *text,
+                 int x_text, int y_text)
+{
+    SDL_SetRenderScale(renderer, 3.0f, 3.0f);
+
+    if (mouse_y > y_min && mouse_y < y_max) {
+        SDL_SetRenderDrawColor(renderer, 255, 255, 0, SDL_ALPHA_OPAQUE);
+    } else {
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, SDL_ALPHA_OPAQUE);
+    }
+
+    SDL_RenderDebugText(renderer, x_text, y_text, text);
+}
+
+void render_solver_menu(SDL_Renderer *renderer)
+{
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
+    SDL_RenderClear(renderer);
+
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, SDL_ALPHA_OPAQUE);
+
+    SDL_SetRenderScale(renderer, 7.0f, 7.0f);
+    SDL_RenderDebugText(renderer, 20, 20, "STEADY SOLVER");
+
+    float mx, my;
+    SDL_GetMouseState(&mx, &my);
+
+    draw_button(renderer, 250, 310, my, "Jacobi",        80, 90);
+    draw_button(renderer, 310, 370, my, "Gauss-Seidel",  80, 110);
+    draw_button(renderer, 370, 430, my, "SOR",           80, 130);
+
+}
+
 void render_mesh(SDL_Renderer *renderer, float *T, int m, int n, int cell)
 {
     for (int i = 0; i < m; i++) {
@@ -176,6 +218,31 @@ void render_mesh(SDL_Renderer *renderer, float *T, int m, int n, int cell)
         }
     }
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
+}
+
+void handle_events_solver(SDL_Event *event, AppState *app)
+{
+    if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+
+
+
+        int y = event->button.y;
+
+        if (y > 250 && y < 310) {
+            app->solver = SOLVER_JACOBI;
+            app->state = SIMULATION;
+        }
+
+        if (y > 310 && y < 370) {
+            app->solver = SOLVER_GAUSS_SEIDEL;
+            app->state = SIMULATION;
+        }
+
+        if (y > 370 && y < 430) {
+            app->solver = SOLVER_SOR;
+            app->state = SIMULATION;
+        }
+    }
 }
 
 void inject_heat(float *T, int mx, int my, int m, int n, int cell)
@@ -196,12 +263,26 @@ void inject_heat(float *T, int mx, int my, int m, int n, int cell)
     }
 }
 
+void handle_simulation_events(SDL_Event *event, AppState *app)
+{
+    if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && app->paused) {
+        SDL_ConvertEventToRenderCoordinates(app->renderer, event);
+        inject_heat(app->T, event->button.x, event->button.y, app->m, app->n, app->cell);
+    }
+    if (event->type == SDL_EVENT_MOUSE_MOTION && (event->motion.state & SDL_BUTTON_LMASK) && app->paused) {
+        SDL_ConvertEventToRenderCoordinates(app->renderer, event);
+        inject_heat(app->T, event->motion.x, event->motion.y, app->m, app->n, app->cell);
+    }
+    if (event->type == SDL_EVENT_KEY_DOWN && (event->key.scancode == SDL_SCANCODE_SPACE)) {app->paused = !app->paused;}
+}
+
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 {
     AppState *app = malloc(sizeof(AppState));
     *appstate = app;
+    app->state = MENU_SOLVER;
 
-    app->m = 150;
+    app->m = 200;
     app->n = 150;
     app->cell = 4;
 
@@ -255,15 +336,16 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
     if (event->type == SDL_EVENT_QUIT) {
         return SDL_APP_SUCCESS;
     }
-    if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && app->paused) {
-        SDL_ConvertEventToRenderCoordinates(app->renderer, event);
-        inject_heat(app->T, event->button.x, event->button.y, app->m, app->n, app->cell);
+    switch (app->state)
+    {
+    case MENU_SOLVER:
+        handle_events_solver(event, app);
+        break;
+
+    case SIMULATION:
+        handle_simulation_events(event, app);
+        break;
     }
-    if (event->type == SDL_EVENT_MOUSE_MOTION && (event->motion.state & SDL_BUTTON_LMASK) && app->paused) {
-        SDL_ConvertEventToRenderCoordinates(app->renderer, event);
-        inject_heat(app->T, event->motion.x, event->motion.y, app->m, app->n, app->cell);
-    }
-    if (event->type == SDL_EVENT_KEY_DOWN && (event->key.scancode == SDL_SCANCODE_SPACE)) {app->paused = !app->paused;}
     return SDL_APP_CONTINUE;
 }
 
@@ -292,11 +374,19 @@ SDL_AppResult SDL_AppIterate(void *appstate)
                  app->dx, app->k);
     }
 
-    render_mesh(app->renderer,
-                app->T,
-                app->m,
-                app->n,
-                app->cell);
+    switch (app->state)
+    {
+    case MENU_SOLVER:
+        render_solver_menu(app->renderer);
+        break;
+
+    case SIMULATION:
+        SDL_SetRenderScale(app->renderer, 1.0f, 1.0f);
+        render_mesh(app->renderer,
+                app->T, app->m,
+                app->n, app->cell);
+        break;
+    }
 
     SDL_RenderPresent(app->renderer);
     return SDL_APP_CONTINUE;
