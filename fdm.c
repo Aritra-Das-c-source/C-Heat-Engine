@@ -35,7 +35,6 @@ enum {
 };
 
 typedef struct {
-
     SDL_Window *window;
     SDL_Renderer *renderer;
     int state;
@@ -59,7 +58,8 @@ typedef struct {
     Boundary right;
 
     bool paused;
-
+    bool show_isotherms;
+    bool show_flux;
 } AppState;
 
 void init(float *T, int m, int n)
@@ -252,12 +252,129 @@ void render_mesh(SDL_Renderer *renderer, float *T, int m, int n, int cell)
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
 }
 
+void draw_isotherms(SDL_Renderer *r, float *T, int m, int n, int cell)
+{
+    SDL_SetRenderDrawColor(r, 0, 255, 0, SDL_ALPHA_OPAQUE);
+
+    int levels = 10;
+
+    for (int l = 1; l < levels; l++) {
+
+        float iso = (float)l / levels;
+
+        for (int i = 0; i < m - 1; i++) {
+            for (int j = 0; j < n - 1; j++) {
+
+                float t00 = T[IDX(i,j)];
+                float t10 = T[IDX(i+1,j)];
+                float t01 = T[IDX(i,j+1)];
+                float t11 = T[IDX(i+1,j+1)];
+
+                // simple marching squares (only basic cases)
+                if ((t00 - iso) * (t10 - iso) < 0) {
+                    int x1 = i * cell;
+                    int y1 = (n - j - 1) * cell;
+                    int x2 = (i+1) * cell;
+                    int y2 = y1;
+                    SDL_RenderLine(r, x1, y1, x2, y2);
+                }
+
+                if ((t00 - iso) * (t01 - iso) < 0) {
+                    int x1 = i * cell;
+                    int y1 = (n - j - 1) * cell;
+                    int x2 = x1;
+                    int y2 = (n - j - 2) * cell;
+                    SDL_RenderLine(r, x1, y1, x2, y2);
+                }
+            }
+        }
+    }
+}
+
+void draw_flux(SDL_Renderer *r, float *T, int m, int n, int cell)
+{
+    SDL_SetRenderDrawColor(r, 255, 255, 255, SDL_ALPHA_OPAQUE);
+
+    int seeds = 10;        // was 40 → less clutter
+    int max_steps = 250;   // was 80 → longer lines
+    float dt = 0.7f;       // was 0.4 → bigger steps
+
+    // seed along TOP boundary (hot wall)
+    for (int s = 1; s < seeds; s++) {
+
+        float x = (float)s * (m - 1) / seeds;
+        float y = n - 2; // just inside domain
+
+        for (int k = 0; k < max_steps; k++) {
+
+            int i = (int)x;
+            int j = (int)y;
+
+            if (i <= 0 || i >= m-1 || j <= 0 || j >= n-1)
+                break;
+
+            // ---- RK2 (midpoint integration) ----
+
+            float dTx1 = (T[IDX(i+1,j)] - T[IDX(i-1,j)]) * 0.5f;
+            float dTy1 = (T[IDX(i,j+1)] - T[IDX(i,j-1)]) * 0.5f;
+
+            float vx1 = -dTx1;
+            float vy1 = -dTy1;
+
+            float len1 = sqrtf(vx1*vx1 + vy1*vy1);
+            if (len1 < 1e-6f) break;
+
+            vx1 /= len1;
+            vy1 /= len1;
+
+            float xm = x + vx1 * dt * 0.5f;
+            float ym = y + vy1 * dt * 0.5f;
+
+            int im = (int)xm;
+            int jm = (int)ym;
+
+            if (im <= 0 || im >= m-1 || jm <= 0 || jm >= n-1)
+                break;
+
+            float dTx2 = (T[IDX(im+1,jm)] - T[IDX(im-1,jm)]) * 0.5f;
+            float dTy2 = (T[IDX(im,jm+1)] - T[IDX(im,jm-1)]) * 0.5f;
+
+            float vx2 = -dTx2;
+            float vy2 = -dTy2;
+
+            float len2 = sqrtf(vx2*vx2 + vy2*vy2);
+            if (len2 < 1e-6f) {
+                // just continue straight a bit instead of dying
+                vx2 = 0;
+                vy2 = -1; // push downward
+                len2 = 1;
+            }
+
+            vx2 /= len2;
+            vy2 /= len2;
+
+            float nx = x + vx2 * dt;
+            float ny = y + vy2 * dt;
+
+            // ---- draw segment ----
+
+            int x1 = (int)(x * cell);
+            int y1 = (int)((n - y - 1) * cell);
+
+            int x2 = (int)(nx * cell);
+            int y2 = (int)((n - ny - 1) * cell);
+
+            SDL_RenderLine(r, x1, y1, x2, y2);
+
+            x = nx;
+            y = ny;
+        }
+    }
+}
+
 void handle_events_solver(SDL_Event *event, AppState *app)
 {
     if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-
-
-
         int y = event->button.y;
 
         if (y > 250 && y < 310) {
@@ -309,7 +426,16 @@ void handle_simulation_events(SDL_Event *event, AppState *app)
         SDL_ConvertEventToRenderCoordinates(app->renderer, event);
         inject_heat(app->T, event->motion.x, event->motion.y, app->m, app->n, app->cell);
     }
-    if (event->type == SDL_EVENT_KEY_DOWN && (event->key.scancode == SDL_SCANCODE_SPACE)) {app->paused = !app->paused;}
+    if (event->type == SDL_EVENT_KEY_DOWN) {
+        if (event->key.scancode == SDL_SCANCODE_SPACE) 
+            app->paused = !app->paused;
+        
+        if (event->key.scancode == SDL_SCANCODE_T)
+            app->show_isotherms = !app->show_isotherms;
+
+        if (event->key.scancode == SDL_SCANCODE_Q)
+            app->show_flux = !app->show_flux;
+    }
 }
 
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
@@ -329,6 +455,8 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     app->omega = 1.7f;
 
     app->paused = true;
+    app->show_isotherms = false;
+    app->show_flux = false;
 
     app->top = (Boundary){BC_DIRICHLET,1,0,0,0};
     app->bottom = (Boundary){BC_DIRICHLET,0,0,0,0};
@@ -427,6 +555,11 @@ SDL_AppResult SDL_AppIterate(void *appstate)
             render_mesh(app->renderer, app->T,
                         app->m, app->n, app->cell);
         }
+        if (app->show_isotherms)
+            draw_isotherms(app->renderer, app->T, app->m, app->n, app->cell);
+
+        if (app->show_flux) 
+            draw_flux(app->renderer, app->T, app->m, app->n, app->cell);
         break;
     }
 
