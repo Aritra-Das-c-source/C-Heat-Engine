@@ -4,6 +4,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <float.h>
+#include <math.h>
 
 #define IDX(i,j) ((i)*n + (j))
 
@@ -24,7 +25,8 @@ typedef struct {
 typedef enum {
     SOLVER_JACOBI,
     SOLVER_GAUSS_SEIDEL,
-    SOLVER_SOR
+    SOLVER_SOR,
+    SOLVER_ANALYTICAL
 } SolverType;
 
 enum {
@@ -46,6 +48,7 @@ typedef struct {
 
     float *T;
     float *next;
+    float *T_exact;
 
     SolverType solver;
     float omega;
@@ -63,6 +66,35 @@ void init(float *T, int m, int n)
 {
     for (int i = 0; i < m; i++) {
         for (int j = 0; j < n; j++) {T[IDX(i,j)] = 0;}
+    }
+}
+
+void compute_analytical(float *T, int m, int n)
+{
+    int terms = 50;
+
+    for (int i = 0; i < m; i++) {
+        for (int j = 0; j < n; j++) {
+
+            float x = (float)i / (m - 1);
+            float y = (float)j / (n - 1);
+
+            float sum = 0.0f;
+
+        for (int k = 1; k <= terms; k += 2) {
+
+            float npi = k * M_PI;
+
+            float term =
+                (4.0f / npi) *
+                expf(npi * (y - 1.0f)) *
+                sinf(npi * x);
+
+            sum += term;
+        }
+
+            T[IDX(i,j)] = sum;
+        }
     }
 }
 
@@ -202,7 +234,7 @@ void render_solver_menu(SDL_Renderer *renderer)
     draw_button(renderer, 250, 310, my, "Jacobi",        80, 90);
     draw_button(renderer, 310, 370, my, "Gauss-Seidel",  80, 110);
     draw_button(renderer, 370, 430, my, "SOR",           80, 130);
-
+    draw_button(renderer, 430, 490, my, "Analytical", 80, 150);
 }
 
 void render_mesh(SDL_Renderer *renderer, float *T, int m, int n, int cell)
@@ -240,6 +272,10 @@ void handle_events_solver(SDL_Event *event, AppState *app)
 
         if (y > 370 && y < 430) {
             app->solver = SOLVER_SOR;
+            app->state = SIMULATION;
+        }
+        if (y > 430 && y < 490) {
+            app->solver = SOLVER_ANALYTICAL;
             app->state = SIMULATION;
         }
     }
@@ -319,6 +355,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 
     app->T = malloc(app->m * app->n * sizeof(float));
     app->next = malloc(app->m * app->n * sizeof(float));
+    app->T_exact = malloc(app->m * app->n * sizeof(float));
 
     init(app->T, app->m, app->n);
     init(app->next, app->m, app->n);
@@ -327,6 +364,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
              app->top, app->bottom,
              app->left, app->right,
              app->dx, app->k);
+    compute_analytical(app->T_exact, app->m, app->n);
     return SDL_APP_CONTINUE;
 }
 
@@ -355,7 +393,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 
     SDL_RenderClear(app->renderer);
 
-    if (!app->paused) {
+    if (!app->paused && app->solver != SOLVER_ANALYTICAL) {
 
         step_solver(app->T, app->next,
                     app->m, app->n,
@@ -382,9 +420,13 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 
     case SIMULATION:
         SDL_SetRenderScale(app->renderer, 1.0f, 1.0f);
-        render_mesh(app->renderer,
-                app->T, app->m,
-                app->n, app->cell);
+        if (app->solver == SOLVER_ANALYTICAL) {
+            render_mesh(app->renderer, app->T_exact,
+                        app->m, app->n, app->cell);
+        } else {
+            render_mesh(app->renderer, app->T,
+                        app->m, app->n, app->cell);
+        }
         break;
     }
 
@@ -398,5 +440,6 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result)
 
     free(app->T);
     free(app->next);
+    free(app->T_exact);
     free(app);
 }
