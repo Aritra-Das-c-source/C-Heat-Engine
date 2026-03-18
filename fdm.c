@@ -78,7 +78,6 @@ void compute_analytical(float *T, int m, int n)
 
             float x = (float)i / (m - 1);
             float y = (float)j / (n - 1);
-
             float sum = 0.0f;
 
         for (int k = 1; k <= terms; k += 2) {
@@ -270,7 +269,6 @@ void draw_isotherms(SDL_Renderer *r, float *T, int m, int n, int cell)
                 float t01 = T[IDX(i,j+1)];
                 float t11 = T[IDX(i+1,j+1)];
 
-                // simple marching squares (only basic cases)
                 if ((t00 - iso) * (t10 - iso) < 0) {
                     int x1 = i * cell;
                     int y1 = (n - j - 1) * cell;
@@ -295,15 +293,14 @@ void draw_flux(SDL_Renderer *r, float *T, int m, int n, int cell)
 {
     SDL_SetRenderDrawColor(r, 255, 255, 255, SDL_ALPHA_OPAQUE);
 
-    int seeds = 10;        // was 40 → less clutter
-    int max_steps = 250;   // was 80 → longer lines
-    float dt = 0.7f;       // was 0.4 → bigger steps
+    int seeds = 10;
+    int max_steps = 250;
+    float dt = 0.7f;
 
-    // seed along TOP boundary (hot wall)
     for (int s = 1; s < seeds; s++) {
 
         float x = (float)s * (m - 1) / seeds;
-        float y = n - 2; // just inside domain
+        float y = n - 2; 
 
         for (int k = 0; k < max_steps; k++) {
 
@@ -312,8 +309,6 @@ void draw_flux(SDL_Renderer *r, float *T, int m, int n, int cell)
 
             if (i <= 0 || i >= m-1 || j <= 0 || j >= n-1)
                 break;
-
-            // ---- RK2 (midpoint integration) ----
 
             float dTx1 = (T[IDX(i+1,j)] - T[IDX(i-1,j)]) * 0.5f;
             float dTy1 = (T[IDX(i,j+1)] - T[IDX(i,j-1)]) * 0.5f;
@@ -344,9 +339,8 @@ void draw_flux(SDL_Renderer *r, float *T, int m, int n, int cell)
 
             float len2 = sqrtf(vx2*vx2 + vy2*vy2);
             if (len2 < 1e-6f) {
-                // just continue straight a bit instead of dying
                 vx2 = 0;
-                vy2 = -1; // push downward
+                vy2 = -1;
                 len2 = 1;
             }
 
@@ -355,8 +349,6 @@ void draw_flux(SDL_Renderer *r, float *T, int m, int n, int cell)
 
             float nx = x + vx2 * dt;
             float ny = y + vy2 * dt;
-
-            // ---- draw segment ----
 
             int x1 = (int)(x * cell);
             int y1 = (int)((n - y - 1) * cell);
